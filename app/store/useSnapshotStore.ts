@@ -8,7 +8,7 @@ export type WallSnap = {
   check: DrawCheck;               // 당첨 번호 대입 결과
   rank4: Record<string, number>;  // 4단계 순위 (번호 → 순위)
   rank6: Record<string, number>;  // 6단계 순위 (번호 → 순위)
-  preds: Prediction[];            // 그때의 예측 (A·B·C)
+  preds: Prediction[];            // 그때의 예측 (1252회부터 A·B·C·D, 그 전 기록은 A·B·C(혼합))
   scores: MethodScore[];          // 예측 성적
   verified: boolean;              // 자동 검증 통과 여부
 };

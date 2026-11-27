@@ -8,7 +8,7 @@ import { runConnectAnalysis, ConnectResult } from '../lib/connectPattern';
 import { readEdits } from '../lib/editsStore';
 import {
   Draw, MethodKey, METHODS, predict, checkDraw, scorePredictions, wallRanking, rankOf,
-  loadDraws, readManualDraw, saveManualDraw,
+  loadDraws, readManualDraw, saveManualDraw, isLegacy, upgradeLegacy,
 } from '../lib/connectPredict';
 import { SummaryBox } from './ConnectViews';
 import { useSnapshotStore } from '../store/useSnapshotStore';
@@ -90,23 +90,33 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
     return rounds
       .map((r) => {
         const sn = snapshots[r];
-        if (sn) return { round: r, count: sn.ticketCount, scores: sn.byWall[minLen].scores, locked: true };
+        // 💡 1251회까지의 예전 기록은 A·B·C(혼합)만 있음 → 혼합을 D 칸으로 옮기고, C 칸은 '–'
+        if (sn) {
+          const raw = sn.byWall[minLen].scores;
+          return { round: r, count: sn.ticketCount, scores: upgradeLegacy(raw), legacy: isLegacy(raw), locked: true };
+        }
         const d = drawOf(r);
         if (!d) return null;
         const { list, result: res } = analyzeRound(tickets, r, minLen);
-        return { round: r, count: list.length, scores: scorePredictions(predict(res, list), d), locked: false };
+        return { round: r, count: list.length, scores: scorePredictions(predict(res, list), d), legacy: false, locked: false };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickets, draws, minLen, manualVer, snapshots]);
 
-  const avg = (m: MethodKey, k: 'top10Hit' | 'bestCombo') =>
-    report.length ? report.reduce((a, r) => a + r.scores.find((s) => s.method === m)![k], 0) / report.length : 0;
-  const best: MethodKey | null = report.length
-    ? (['A', 'B', 'C'] as MethodKey[]).reduce((b, m) =>
-        avg(m, 'top10Hit') > avg(b, 'top10Hit') || (avg(m, 'top10Hit') === avg(b, 'top10Hit') && avg(m, 'bestCombo') > avg(b, 'bestCombo')) ? m : b
-      )
-    : null;
+  // 평균: 그 방식의 기록이 있는 회차만으로 계산 (없으면 null)
+  const avg = (m: MethodKey, k: 'top10Hit' | 'bestCombo'): number | null => {
+    const vals = report.map((r) => r.scores.find((s) => s.method === m)).filter((s) => !!s);
+    return vals.length ? vals.reduce((a, s) => a + s![k], 0) / vals.length : null;
+  };
+  const best: MethodKey | null = METHODS.reduce<MethodKey | null>((b, { key: m }) => {
+    const t = avg(m, 'top10Hit');
+    if (t === null) return b;
+    if (b === null) return m;
+    const bt = avg(b, 'top10Hit')!;
+    return t > bt || (t === bt && avg(m, 'bestCombo')! > avg(b, 'bestCombo')!) ? m : b;
+  }, null);
+  const anyLegacy = report.some((r) => r.legacy);
 
   const saveManual = () => {
     const nums = (manualText.match(/\d+/g) || []).map(Number);
@@ -154,24 +164,35 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
                     <td className="py-1.5 text-left">
                       {r.locked && '🔒'}{r.round}회 <span className="text-[10px] text-gray-400">({r.count}장)</span>
                     </td>
-                    {r.scores.map((s) => (
-                      <td key={s.method} className="py-1.5">
-                        {s.top10Hit}개 / {s.bestCombo}개
-                      </td>
-                    ))}
+                    {METHODS.map((m) => {
+                      const s = r.scores.find((x) => x.method === m.key);
+                      return (
+                        <td key={m.key} className="py-1.5">
+                          {s ? `${s.top10Hit}개 / ${s.bestCombo}개${r.legacy && m.key === 'D' ? '*' : ''}` : <span className="text-gray-400">–</span>}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
                 <tr className="border-t-2 border-gray-300 dark:border-zinc-600 text-orange-500">
                   <td className="py-1.5 text-left">평균</td>
-                  {METHODS.map((m) => (
-                    <td key={m.key} className="py-1.5">
-                      {avg(m.key, 'top10Hit').toFixed(1)} / {avg(m.key, 'bestCombo').toFixed(1)}
-                    </td>
-                  ))}
+                  {METHODS.map((m) => {
+                    const t = avg(m.key, 'top10Hit');
+                    return (
+                      <td key={m.key} className="py-1.5">
+                        {t === null ? '–' : `${t.toFixed(1)} / ${avg(m.key, 'bestCombo')!.toFixed(1)}`}
+                      </td>
+                    );
+                  })}
                 </tr>
               </tbody>
             </table>
           </div>
+          {anyLegacy && (
+            <p className="text-[10.5px] text-gray-500 dark:text-zinc-400 break-keep">
+              * 1251회까지는 예전 방식 기록이에요. (A·B는 복권에 나온 횟수도 점수에 더했고, D는 A+B 혼합) 패턴 중심 A·B, C(삼각 패턴), 새 D(A·B·C 혼합)는 1252회부터 기록돼요.
+            </p>
+          )}
           {best && (
             <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400 break-keep">
               ⭐ 지금까지 성적이 가장 좋은 방식: {METHODS.find((m) => m.key === best)!.label} (회차 {report.length}개 기준)
@@ -183,9 +204,10 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
   );
 
   /* ───── 예측 번호 (방식별) ───── */
-  const PredictionCards = (preds: typeof livePreds, hitNums: number[]) =>
+  const PredictionCards = (preds: typeof livePreds, hitNums: number[], legacy = false) =>
     preds.map((p) => {
-      const m = METHODS.find((x) => x.key === p.method)!;
+      const base = METHODS.find((x) => x.key === p.method)!;
+      const m = legacy && p.method === 'D' ? { ...base, desc: '* 예전 방식 기록 (A와 B를 함께 반영)' } : base;
       return (
         <Card
           key={p.method}
@@ -280,8 +302,9 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
         chk: ws.check,
         rank4: (n: number) => ws.rank4[String(n)],
         rank6: (n: number) => ws.rank6[String(n)],
-        preds: ws.preds,
-        scores: ws.scores,
+        preds: upgradeLegacy(ws.preds),
+        scores: upgradeLegacy(ws.scores),
+        legacy: isLegacy(ws.scores),
         byWall: WALL_OPTIONS.map((mw) => ({ mw, c: snap.byWall[mw].check })),
       };
     }
@@ -296,6 +319,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
       rank6: (n: number) => r6.get(n),
       preds: livePreds,
       scores: scorePredictions(livePreds, d),
+      legacy: false,
       byWall: WALL_OPTIONS.map((mw) => ({
         mw,
         c: checkDraw(mw === minLen ? result : runConnectAnalysis(roundTickets, mw, edits.off, edits.add, edits.flip), roundTickets, d),
@@ -423,7 +447,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
 
       {/* 이 회차 예측 결과 */}
       <Card title="이 회차 예측은 몇 개 맞았나?">
-        <div className="grid grid-cols-3 gap-1.5 text-center">
+        <div className="grid grid-cols-4 gap-1.5 text-center">
           {myScores.map((s) => (
             <div key={s.method} className="rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 py-1.5">
               <div className="text-[11px] font-black text-gray-500 dark:text-zinc-400">{s.method}</div>
@@ -433,7 +457,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
           ))}
         </div>
       </Card>
-      {PredictionCards(shown.preds, W)}
+      {PredictionCards(shown.preds, W, shown.legacy)}
 
       {ReportTable}
     </div>

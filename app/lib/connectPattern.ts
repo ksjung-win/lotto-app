@@ -352,16 +352,21 @@ export const runConnectAnalysis = (tickets: Ticket[], minWall: number, offMap: O
 
 /**
  * 💡 5단계: 패턴 점수 순 추천 (6개 조합 20세트)
- * 번호 점수 = 4단계 중복 장수 × 100 + 1단계에서 갇힌 횟수 × 10 + 이번 회차 복권에 나온 횟수
+ * 번호 점수 = 4단계 중복 장수 × 100 + 1단계에서 갇힌 횟수 × 10 (패턴 중심)
+ *   + 이번 회차 복권에 나온 횟수는 점수가 같을 때 순서만 정함 (1점 미만, 화면 점수에는 안 보임)
  * → 점수 높은 번호 15개 안에서 6개 조합을 모두 만들어 합계 점수 순으로 고르되,
  *   비슷한 조합만 나오지 않게 이미 고른 조합과 5개 이상 겹치면 건너뜀
  */
 export const recommendCombos = (result: ConnectResult, tickets: Ticket[], count = 20): { combos: Combo[]; scores: Map<number, number> } => {
-  const scores = new Map<number, number>();
-  const add = (n: number, v: number) => scores.set(n, (scores.get(n) || 0) + v);
+  const pattern = new Map<number, number>(); // 패턴 점수 (화면에 보이는 점수)
+  const add = (n: number, v: number) => pattern.set(n, (pattern.get(n) || 0) + v);
   result.step4.forEach((d) => add(d.number, d.count * 100));
   result.step1.forEach((s) => s.enclosures.forEach((e) => e.cells.forEach((c) => add(c.number, 10))));
-  tickets.forEach((t) => t.games.forEach((g) => g.numbers.forEach((n) => n > 0 && add(n, 1)))); // 0 = 빈칸
+  const appear = new Map<number, number>();
+  tickets.forEach((t) => t.games.forEach((g) => g.numbers.forEach((n) => n > 0 && appear.set(n, (appear.get(n) || 0) + 1)))); // 0 = 빈칸
+  const maxAppear = Math.max(0, ...appear.values());
+  const scores = new Map<number, number>(pattern); // 순서용 점수 = 패턴 점수 + 출현 횟수(1점 미만)
+  appear.forEach((c, n) => scores.set(n, (scores.get(n) || 0) + c / (maxAppear + 1)));
   if (result.step4.length === 0) return { combos: [], scores };
 
   const pool = Array.from(scores.entries())
@@ -371,16 +376,20 @@ export const recommendCombos = (result: ConnectResult, tickets: Ticket[], count 
   if (pool.length < 6) return { combos: [], scores };
 
   // 6개 조합 모두 만들기 (15개 중 6개 = 5,005가지)
-  const all: Combo[] = [];
+  const all: (Combo & { sortKey: number })[] = [];
   const pick = (start: number, chosen: number[]) => {
     if (chosen.length === 6) {
-      all.push({ numbers: [...chosen].sort((a, b) => a - b), score: chosen.reduce((s, n) => s + (scores.get(n) || 0), 0) });
+      all.push({
+        numbers: [...chosen].sort((a, b) => a - b),
+        score: chosen.reduce((s, n) => s + (pattern.get(n) || 0), 0),    // 화면용: 패턴 점수 합계
+        sortKey: chosen.reduce((s, n) => s + (scores.get(n) || 0), 0),   // 순서용
+      });
       return;
     }
     for (let i = start; i < pool.length; i++) pick(i + 1, [...chosen, pool[i]]);
   };
   pick(0, []);
-  all.sort((a, b) => b.score - a.score || a.numbers.join(',').localeCompare(b.numbers.join(',')));
+  all.sort((a, b) => b.sortKey - a.sortKey || a.numbers.join(',').localeCompare(b.numbers.join(',')));
 
   const combos: Combo[] = [];
   for (const c of all) {
