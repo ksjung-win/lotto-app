@@ -11,6 +11,7 @@ import {
   loadDraws, readManualDraw, saveManualDraw, isLegacy, visibleRecords, sameNumberLinks,
 } from '../lib/connectPredict';
 import { SummaryBox } from './ConnectViews';
+import EvidenceCard from '../predict/EvidenceCard';
 import { useSnapshotStore } from '../store/useSnapshotStore';
 import { WALL_OPTIONS } from '../lib/drawSnapshot';
 
@@ -265,6 +266,15 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
                 </div>
               ))}
             </div>
+            <EvidenceCard
+              key={`${round}-${minLen}-${m.key}`}
+              method={m.key}
+              preds={preds}
+              result={result}
+              tickets={roundTickets}
+              legacy={legacy}
+              differs={!!snap && JSON.stringify(livePreds.find((x) => x.method === m.key)?.top10) !== JSON.stringify(p.top10)}
+            />
           </>
         )}
       </Card>

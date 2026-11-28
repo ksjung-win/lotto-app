@@ -51,34 +51,56 @@ export const sameNumberLinks = (result: ConnectResult) =>
     .map(({ ticket, enclosures }) => ({ ticket, enclosures: enclosures.filter((e) => new Set(e.walls.map((w) => w.number)).size === 1) }))
     .filter((x) => x.enclosures.length > 0);
 
-// 패턴 점수 (출현 횟수 제외): 핵심 장수 × 100 + 보조 횟수 × 10
-const patternScores = (result: ConnectResult, tickets: Ticket[], method: BaseMethod) => {
-  const scores = new Map<number, number>();
-  const add = (n: number, v: number) => scores.set(n, (scores.get(n) || 0) + v);
+// 💡 번호별 점수 근거: 핵심 복권(장수) · 보조(횟수와 그 복권). 점수 계산과 '근거' 화면이 이 결과를 함께 씀
+export type Evidence = {
+  core: Set<string>;       // 핵심 점수를 준 복권 id (1장당 100점)
+  sub: number;             // 보조 점수 횟수 (1번당 10점)
+  subTickets: Set<string>; // 보조 점수가 나온 복권 id
+};
+export const patternEvidence = (result: ConnectResult, tickets: Ticket[], method: BaseMethod) => {
+  const map = new Map<number, Evidence>();
+  const of = (n: number) => {
+    let v = map.get(n);
+    if (!v) map.set(n, (v = { core: new Set(), sub: 0, subTickets: new Set() }));
+    return v;
+  };
+  const core = (n: number, id: string) => of(n).core.add(id);
+  const sub = (n: number, id: string) => {
+    const v = of(n);
+    v.sub++;
+    v.subTickets.add(id);
+  };
   if (method === 'A') {
-    result.step4.forEach((d) => add(d.number, d.count * 100));
-    result.step1.forEach((s) => s.enclosures.forEach((e) => e.cells.forEach((c) => add(c.number, 10))));
+    // 1번: 핵심 = 6단계(다른 복권의 벽 번호가 갇힌 복권), 보조 = 갇힌 칸
+    result.step4.forEach((d) => d.hits.forEach((h) => core(d.number, h.target.id)));
+    result.step1.forEach((s) => s.enclosures.forEach((e) => e.cells.forEach((c) => sub(c.number, s.ticket.id))));
   } else if (method === 'B') {
-    wallRanking(result).forEach((d) => add(d.number, d.count * 100));
-    result.step1.forEach((s) => s.enclosures.forEach((e) => e.walls.forEach((c) => add(c.number, 10))));
+    // 2번: 핵심 = 8단계(그 번호가 벽인 복권), 보조 = 벽 칸
+    wallRanking(result).forEach((d) => d.hits.forEach((h) => core(d.number, h.ticket.id)));
+    result.step1.forEach((s) => s.enclosures.forEach((e) => e.walls.forEach((c) => sub(c.number, s.ticket.id))));
   } else if (method === 'C') {
-    // 💡 3번: 삼각형 번호 = 그 번호로 삼각형이 생긴 복권 장수 × 100, 동일번호 = 나온 횟수 × 10
-    findTriangleTickets(tickets).forEach(({ triangles }) => {
-      new Set(triangles.map((t) => t.number)).forEach((n) => add(n, 100));
-      triangles.forEach((t) => t.same.forEach((s) => add(s.number, 10)));
+    // 3번: 핵심 = 그 번호로 삼각형이 생긴 복권, 보조 = 동일번호로 나온 횟수
+    findTriangleTickets(tickets).forEach(({ ticket, triangles }) => {
+      triangles.forEach((t) => core(t.number, ticket.id));
+      triangles.forEach((t) => t.same.forEach((s) => sub(s.number, ticket.id)));
     });
   } else {
-    // 💡 4번: 벽이 된 그 번호 = 복권 장수 × 100, 그 안에 갇힌 번호 = 나온 횟수 × 10
-    sameNumberLinks(result).forEach(({ enclosures }) => {
-      new Set(enclosures.map((e) => e.walls[0].number)).forEach((n) => add(n, 100));
-      enclosures.forEach((e) => e.cells.forEach((c) => add(c.number, 10)));
+    // 4번: 핵심 = 그 번호만으로 벽이 된 복권, 보조 = 그 안에 갇힌 횟수
+    sameNumberLinks(result).forEach(({ ticket, enclosures }) => {
+      enclosures.forEach((e) => core(e.walls[0].number, ticket.id));
+      enclosures.forEach((e) => e.cells.forEach((c) => sub(c.number, ticket.id)));
     });
   }
-  return scores;
+  return map;
 };
+export const evidencePoints = (e: Evidence) => e.core.size * 100 + e.sub * 10;
+
+// 패턴 점수 (출현 횟수 제외): 핵심 장수 × 100 + 보조 횟수 × 10
+const patternScores = (result: ConnectResult, tickets: Ticket[], method: BaseMethod) =>
+  new Map(Array.from(patternEvidence(result, tickets, method), ([n, e]) => [n, evidencePoints(e)]));
 
 // 이번 회차 복권에 나온 횟수
-const appearCounts = (tickets: Ticket[]) => {
+export const appearCounts = (tickets: Ticket[]) => {
   const m = new Map<number, number>();
   tickets.forEach((t) => t.games.forEach((g) => g.numbers.forEach((n) => n > 0 && m.set(n, (m.get(n) || 0) + 1)))); // 0 = 빈칸
   return m;
