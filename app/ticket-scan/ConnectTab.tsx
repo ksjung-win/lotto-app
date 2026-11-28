@@ -9,15 +9,15 @@ import { verifyConnect } from '../lib/connectVerify';
 import { readEdits, saveEditsLocal, EDITS_REMOTE_EVENT } from '../lib/editsStore';
 import ConnectStep1 from './ConnectStep1';
 import Step6View from './ConnectStep6';
-import Step7View from './ConnectStep7';
 import { wallRanking } from '../lib/connectPredict';
 import { useSnapshotStore } from '../store/useSnapshotStore';
 import { TicketsByDate, Step2View, Step3View, Step4View, Step5View } from './ConnectViews';
 import { TriangleView, SameNumberView } from './ConnectTriangle';
 import { findTriangleTickets, sameNumberRanking } from '../lib/trianglePattern';
 
-// 💡 화면 이름(내부용)은 그대로 두고, 메뉴에 보이는 단계 숫자만 바뀜: tri=4단계, same=5단계, step4~7 = 6~9단계
-type View = 'menu' | 'tickets' | 'step1' | 'step2' | 'step3' | 'tri' | 'same' | 'step4' | 'step5' | 'step6' | 'step7';
+// 💡 화면 이름(내부용)은 그대로 두고, 메뉴에 보이는 단계 숫자만 바뀜: tri=4단계, same=5단계, step4~6 = 6~8단계
+//    (예전 9단계 '예측 · 당첨 대입'은 홈 화면의 '예측 & 당첨 대입' 메뉴로 옮겨짐)
+type View = 'menu' | 'tickets' | 'step1' | 'step2' | 'step3' | 'tri' | 'same' | 'step4' | 'step5' | 'step6';
 const MIN_OPTIONS = [3, 4, 5, 6]; // 구역을 막는 같은 끝수 번호(벽)의 최소 개수
 
 // 회차별 '마지막으로 확인한 시각' (새로 추가된 복권 표시용, 이 휴대폰에만 저장)
@@ -176,7 +176,6 @@ export default function ConnectTab({ onGoToInput }: { onGoToInput: () => void })
     { key: 'step4', label: '6단계: 중복 순위', desc: top ? `가장 많이: ${pad2(top.number)}번 · ${top.count}장` : '갇힌 번호 없음' },
     { key: 'step5', label: '7단계: 추천 번호', desc: combos.length > 0 ? `패턴 점수 순 6개 조합 · ${combos.length}세트` : '추천할 번호 부족' },
     { key: 'step6', label: '8단계: 연결 번호 순위', desc: walls[0] ? `벽으로 가장 많이: ${pad2(walls[0].number)}번 · ${walls[0].count}장` : '연결 번호 없음' },
-    { key: 'step7', label: '9단계: 예측 · 당첨 대입', desc: '추첨 전에는 예측 번호, 추첨 후에는 당첨 번호 대입 분석' },
   ];
   const current = MENU.find((m) => m.key === view);
   const locked = selectedRound !== null && !!snapshots[selectedRound]; // 💡 기록이 확정된 회차
@@ -300,9 +299,6 @@ export default function ConnectTab({ onGoToInput }: { onGoToInput: () => void })
           {view === 'step4' && <Step4View step4={result.step4} ticketNo={ticketNo} />}
           {view === 'step5' && <Step5View combos={combos} step3={result.step3} />}
           {view === 'step6' && <Step6View key={selectedRound} walls={walls} ticketNo={ticketNo} />}
-          {view === 'step7' && selectedRound !== null && (
-            <Step7View round={selectedRound} tickets={tickets} roundTickets={roundTickets} result={result} minLen={minLen} />
-          )}
         </>
       )}
     </div>

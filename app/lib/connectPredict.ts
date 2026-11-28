@@ -32,17 +32,27 @@ export const rankOf = (list: { number: number; count: number }[]) => {
   return out;
 };
 
-/* ═══════════════ 9단계: 예측 번호 (방식 A·B·C·D) ═══════════════ */
-export type MethodKey = 'A' | 'B' | 'C' | 'D';
-export const METHODS: { key: MethodKey; label: string; desc: string }[] = [
-  { key: 'A', label: 'A. 갇힌 번호 중심', desc: '6단계 중복 순위가 높은 번호 (7단계 추천 방식)' },
-  { key: 'B', label: 'B. 연결 번호 중심', desc: '8단계 연결 번호 순위가 높은 번호' },
-  { key: 'C', label: 'C. 삼각 패턴 중심', desc: '4단계 삼각형 번호 + 5단계 동일번호' },
-  { key: 'D', label: 'D. 혼합', desc: 'A·B·C를 똑같은 비중으로 함께 반영' },
+/* ═══════════════ 예측 & 당첨 대입: 예측 번호 (방식 1~5) ═══════════════ */
+// 저장 기록에 쓰는 이름은 A~E, 화면에는 1~5번으로 보여줌
+export type MethodKey = 'A' | 'B' | 'C' | 'D' | 'E';
+export type BaseMethod = Exclude<MethodKey, 'E'>; // 5번(혼합)의 재료가 되는 1~4번
+export const METHODS: { key: MethodKey; no: number; label: string; desc: string }[] = [
+  { key: 'A', no: 1, label: '갇힌 번호 중심', desc: '6단계 중복 순위가 높은 번호 (7단계 추천 방식)' },
+  { key: 'B', no: 2, label: '연결 번호 중심', desc: '8단계 연결 번호 순위가 높은 번호' },
+  { key: 'C', no: 3, label: '삼각 패턴 중심', desc: '4단계 삼각형 번호 + 5단계 동일번호' },
+  { key: 'D', no: 4, label: '같은 번호 연결 복권 중심', desc: '벽이 모두 같은 번호인 연결 복권' },
+  { key: 'E', no: 5, label: '혼합', desc: '1~4번 조합 20세트에서 많이 나온 번호' },
 ];
+const BASE_METHODS: BaseMethod[] = ['A', 'B', 'C', 'D'];
+
+// 💡 4번: 1단계 연결 중에서 벽이 모두 '똑같은 번호'인 것만 (예: 07·07·07, 07·17·27은 제외)
+export const sameNumberLinks = (result: ConnectResult) =>
+  result.step1
+    .map(({ ticket, enclosures }) => ({ ticket, enclosures: enclosures.filter((e) => new Set(e.walls.map((w) => w.number)).size === 1) }))
+    .filter((x) => x.enclosures.length > 0);
 
 // 패턴 점수 (출현 횟수 제외): 핵심 장수 × 100 + 보조 횟수 × 10
-const patternScores = (result: ConnectResult, tickets: Ticket[], method: 'A' | 'B' | 'C') => {
+const patternScores = (result: ConnectResult, tickets: Ticket[], method: BaseMethod) => {
   const scores = new Map<number, number>();
   const add = (n: number, v: number) => scores.set(n, (scores.get(n) || 0) + v);
   if (method === 'A') {
@@ -51,11 +61,17 @@ const patternScores = (result: ConnectResult, tickets: Ticket[], method: 'A' | '
   } else if (method === 'B') {
     wallRanking(result).forEach((d) => add(d.number, d.count * 100));
     result.step1.forEach((s) => s.enclosures.forEach((e) => e.walls.forEach((c) => add(c.number, 10))));
-  } else {
-    // 💡 C: 삼각형 번호 = 그 번호로 삼각형이 생긴 복권 장수 × 100, 동일번호 = 나온 횟수 × 10
+  } else if (method === 'C') {
+    // 💡 3번: 삼각형 번호 = 그 번호로 삼각형이 생긴 복권 장수 × 100, 동일번호 = 나온 횟수 × 10
     findTriangleTickets(tickets).forEach(({ triangles }) => {
       new Set(triangles.map((t) => t.number)).forEach((n) => add(n, 100));
       triangles.forEach((t) => t.same.forEach((s) => add(s.number, 10)));
+    });
+  } else {
+    // 💡 4번: 벽이 된 그 번호 = 복권 장수 × 100, 그 안에 갇힌 번호 = 나온 횟수 × 10
+    sameNumberLinks(result).forEach(({ enclosures }) => {
+      new Set(enclosures.map((e) => e.walls[0].number)).forEach((n) => add(n, 100));
+      enclosures.forEach((e) => e.cells.forEach((c) => add(c.number, 10)));
     });
   }
   return scores;
@@ -68,22 +84,31 @@ const appearCounts = (tickets: Ticket[]) => {
   return m;
 };
 
-// 번호 점수 (1252회부터 모두 '패턴 중심')
-//  A·B·C: 핵심 장수 × 100 + 보조 횟수 × 10 (+ 출현 횟수는 점수가 같을 때 순서만 정함: 1점 미만)
-//  D    : A·B·C를 각각 '가장 높은 번호 = 100점'으로 맞춘 뒤 더함 (+ 순서용 1점 미만)
-//  💡 1251회까지 A·B는 '출현 횟수 × 1점'을 그대로 더했음 (그때 확정된 기록은 그대로 둠)
-export const methodScores = (result: ConnectResult, tickets: Ticket[], method: MethodKey) => {
+// 1~4번 점수 (1252회부터 모두 '패턴 중심')
+//  핵심 장수 × 100 + 보조 횟수 × 10 (+ 출현 횟수는 점수가 같을 때 순서만 정함: 1점 미만)
+//  💡 1251회까지 1·2번은 '출현 횟수 × 1점'을 그대로 더했음 (그때 확정된 기록은 그대로 둠)
+export const methodScores = (result: ConnectResult, tickets: Ticket[], method: BaseMethod) => {
   const appear = appearCounts(tickets);
   const maxAppear = Math.max(0, ...appear.values());
-  const scores = new Map<number, number>();
-  const parts = method === 'D' ? (['A', 'B', 'C'] as const).map((k) => patternScores(result, tickets, k)) : [patternScores(result, tickets, method)];
-  parts.forEach((ps) => {
-    const max = Math.max(0, ...ps.values());
-    if (max <= 0) return;
-    ps.forEach((v, n) => scores.set(n, (scores.get(n) || 0) + (method === 'D' ? (v / max) * 100 : v)));
-  });
+  const scores = patternScores(result, tickets, method);
   appear.forEach((c, n) => scores.set(n, (scores.get(n) || 0) + c / (maxAppear + 1))); // 0 이상 1 미만
   return scores;
+};
+
+// 💡 5번 혼합: 1~4번의 조합(5세트씩, 최대 20세트)에서 번호가 나온 횟수
+//    점수 = 나온 횟수 (+ 횟수가 같으면 1~4번 패턴 점수가 높은 번호가 앞: 1점 미만)
+const mixScores = (result: ConnectResult, tickets: Ticket[], base: Prediction[]) => {
+  const counts = new Map<number, number>();
+  base.forEach((p) => p.combos.forEach((c) => c.numbers.forEach((n) => counts.set(n, (counts.get(n) || 0) + 1))));
+  const strength = new Map<number, number>(); // 방식마다 '가장 높은 번호 = 1'로 맞춰 더함 (최대 4)
+  BASE_METHODS.forEach((k) => {
+    const ps = patternScores(result, tickets, k);
+    const max = Math.max(0, ...ps.values());
+    if (max > 0) ps.forEach((v, n) => strength.set(n, (strength.get(n) || 0) + v / max));
+  });
+  const scores = new Map<number, number>();
+  counts.forEach((c, n) => scores.set(n, c + (strength.get(n) || 0) / (BASE_METHODS.length + 1)));
+  return { counts, scores };
 };
 
 // 점수 높은 번호 순서 (같으면 작은 번호 먼저)
@@ -119,19 +144,41 @@ export const makeCombos = (scores: Map<number, number>, count = 5): Combo[] => {
   return combos;
 };
 
-export type Prediction = { method: MethodKey; top10: number[]; combos: Combo[] };
-export const predict = (result: ConnectResult, tickets: Ticket[]): Prediction[] =>
-  METHODS.map(({ key }) => {
+export type Prediction = {
+  method: MethodKey;
+  top10: number[];
+  combos: Combo[];
+  counts?: Record<string, number>; // 5번(혼합)만: 번호 → 20세트에 나온 횟수
+};
+export const predict = (result: ConnectResult, tickets: Ticket[]): Prediction[] => {
+  const base: Prediction[] = BASE_METHODS.map((key) => {
     const scores = methodScores(result, tickets, key);
-    // D는 100점 만점으로 맞춘 점수라 작은 값도 패턴 번호 → 1점 이상이면 포함
-    return { method: key, top10: topNumbers(scores, 10, key === 'D' ? 1 : 10), combos: makeCombos(scores, 5) };
+    // 4번은 해당 복권이 드물어서, 패턴에 나온 번호만으로 조합을 만듦 (부족하면 조합 없음)
+    const forCombos = key === 'D' ? new Map(Array.from(scores).filter(([, s]) => s >= 10)) : scores;
+    return { method: key, top10: topNumbers(scores, 10), combos: makeCombos(forCombos, 5) };
   });
+  const mix = mixScores(result, tickets, base);
+  const top10 = topNumbers(mix.scores, 10, 1);
+  return [
+    ...base,
+    {
+      method: 'E',
+      top10,
+      combos: makeCombos(mix.scores, 5).map((c) => ({ ...c, score: c.numbers.reduce((s, n) => s + (mix.counts.get(n) || 0), 0) })),
+      counts: Object.fromEntries(top10.map((n) => [String(n), mix.counts.get(n) || 0])),
+    },
+  ];
+};
 
-/* ═══════════════ 예전 기록(1251회까지) 읽기 ═══════════════ */
-// 예전 기록에는 A·B·C(혼합 = A+B)만 있음 → 그 C(혼합)를 D 자리로 옮겨서 보여줌 (저장된 기록 자체는 그대로)
-export const isLegacy = (list: { method: string }[]) => list.length > 0 && !list.some((x) => x.method === 'D');
-export const upgradeLegacy = <T extends { method: MethodKey }>(list: T[]): T[] =>
-  isLegacy(list) ? list.map((x) => (x.method === 'C' ? { ...x, method: 'D' as MethodKey } : x)) : list;
+/* ═══════════════ 예전 기록 읽기 ═══════════════ */
+// 예전 기록에는 5번(E)이 없음. 지금과 계산이 같은 방식만 보여주고 나머지 칸은 '–' (저장된 기록 자체는 그대로)
+//  · A·B·C(혼합)만 있는 기록 → A·B만   · A·B·C(삼각)·D(옛 혼합)가 있는 기록 → A·B·C만
+export const isLegacy = (list: { method: string }[]) => list.length > 0 && !list.some((x) => x.method === 'E');
+export const visibleRecords = <T extends { method: MethodKey }>(list: T[]): T[] => {
+  if (!isLegacy(list)) return list;
+  const keep: MethodKey[] = list.some((x) => x.method === 'D') ? ['A', 'B', 'C'] : ['A', 'B'];
+  return list.filter((x) => keep.includes(x.method));
+};
 
 /* ═══════════════ 7단계: 당첨 번호 대입 ═══════════════ */
 export type Draw = { round: number; numbers: number[]; bonus: number; date?: string };

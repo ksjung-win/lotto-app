@@ -8,7 +8,7 @@ import { runConnectAnalysis, ConnectResult } from '../lib/connectPattern';
 import { readEdits } from '../lib/editsStore';
 import {
   Draw, MethodKey, METHODS, predict, checkDraw, scorePredictions, wallRanking, rankOf,
-  loadDraws, readManualDraw, saveManualDraw, isLegacy, upgradeLegacy,
+  loadDraws, readManualDraw, saveManualDraw, isLegacy, visibleRecords, sameNumberLinks,
 } from '../lib/connectPredict';
 import { SummaryBox } from './ConnectViews';
 import { useSnapshotStore } from '../store/useSnapshotStore';
@@ -49,13 +49,15 @@ const Card = ({ title, children }: { title: React.ReactNode; children: React.Rea
   </div>
 );
 
-/* ═══════════════════════════════ 7단계: 예측 · 당첨 대입 ═══════════════════════════════ */
-export default function Step7View({ round, tickets, roundTickets, result, minLen }: {
+/* ═══════════════════════════════ 예측 & 당첨 대입 ═══════════════════════════════ */
+// mode: 'A'~'E' = 그 방식의 예측 번호 화면 · 'report' = 당첨 대입 분석 + 지난 성적
+export default function Step7View({ round, tickets, roundTickets, result, minLen, mode }: {
   round: number;
   tickets: Ticket[];          // 모든 회차 복권 (성적표용)
   roundTickets: Ticket[];     // 선택한 회차 복권
   result: ConnectResult;      // 선택한 회차 1~4단계 결과
   minLen: number;
+  mode: MethodKey | 'report';
 }) {
   const [draws, setDraws] = useState<Map<number, Draw> | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -90,10 +92,10 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
     return rounds
       .map((r) => {
         const sn = snapshots[r];
-        // 💡 1251회까지의 예전 기록은 A·B·C(혼합)만 있음 → 혼합을 D 칸으로 옮기고, C 칸은 '–'
+        // 💡 예전 기록: 지금과 계산이 같은 방식만 보여주고 나머지 칸은 '–'
         if (sn) {
           const raw = sn.byWall[minLen].scores;
-          return { round: r, count: sn.ticketCount, scores: upgradeLegacy(raw), legacy: isLegacy(raw), locked: true };
+          return { round: r, count: sn.ticketCount, scores: visibleRecords(raw), legacy: isLegacy(raw), locked: true };
         }
         const d = drawOf(r);
         if (!d) return null;
@@ -143,7 +145,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
       ) : (
         <>
           <p className="text-[11px] text-gray-500 dark:text-zinc-400 break-keep">
-            추첨 전 복권만으로 계산한 예측과 실제 당첨 번호를 비교했어요. (상위 10개에 든 당첨 번호 / 5세트 중 최고 적중)
+            추첨 전 복권만으로 계산한 예측과 실제 당첨 번호를 비교했어요. 칸의 숫자는 (상위 10개에 든 당첨 번호 / 5세트 중 최고 적중) 개수이고, 맨 윗줄 1~5는 방식 번호예요.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-[11.5px] text-center">
@@ -152,7 +154,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
                   <th className="py-1 text-left font-bold">회차</th>
                   {METHODS.map((m) => (
                     <th key={m.key} className="py-1 font-bold">
-                      {m.key}
+                      {m.no}
                       {best === m.key && <Star size={11} className="inline ml-0.5 -mt-0.5 text-amber-500 fill-amber-500" />}
                     </th>
                   ))}
@@ -168,7 +170,7 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
                       const s = r.scores.find((x) => x.method === m.key);
                       return (
                         <td key={m.key} className="py-1.5">
-                          {s ? `${s.top10Hit}개 / ${s.bestCombo}개${r.legacy && m.key === 'D' ? '*' : ''}` : <span className="text-gray-400">–</span>}
+                          {s ? `${s.top10Hit} / ${s.bestCombo}` : <span className="text-gray-400">–</span>}
                         </td>
                       );
                     })}
@@ -190,12 +192,12 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
           </div>
           {anyLegacy && (
             <p className="text-[10.5px] text-gray-500 dark:text-zinc-400 break-keep">
-              * 1251회까지는 예전 방식 기록이에요. (A·B는 복권에 나온 횟수도 점수에 더했고, D는 A+B 혼합) 패턴 중심 A·B, C(삼각 패턴), 새 D(A·B·C 혼합)는 1252회부터 기록돼요.
+              ‘–’는 그때 없던 방식이에요. 4번과 5번은 1252회부터 기록돼요. 1251회까지의 1·2번은 복권에 나온 횟수도 점수에 더한 예전 방식 기록이에요.
             </p>
           )}
           {best && (
             <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400 break-keep">
-              ⭐ 지금까지 성적이 가장 좋은 방식: {METHODS.find((m) => m.key === best)!.label} (회차 {report.length}개 기준)
+              ⭐ 지금까지 성적이 가장 좋은 방식: {METHODS.find((m) => m.key === best)!.no}. {METHODS.find((m) => m.key === best)!.label}
             </p>
           )}
         </>
@@ -203,43 +205,71 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
     </Card>
   );
 
-  /* ───── 예측 번호 (방식별) ───── */
-  const PredictionCards = (preds: typeof livePreds, hitNums: number[], legacy = false) =>
-    preds.map((p) => {
-      const base = METHODS.find((x) => x.key === p.method)!;
-      const m = legacy && p.method === 'D' ? { ...base, desc: '* 예전 방식 기록 (A와 B를 함께 반영)' } : base;
-      return (
-        <Card
-          key={p.method}
-          title={
-            <span className="flex items-center gap-1">
-              {m.label}
-              {best === p.method && <Star size={13} className="text-amber-500 fill-amber-500" />}
-            </span>
-          }
-        >
-          <p className="text-[11px] text-gray-500 dark:text-zinc-400 -mt-1">{m.desc}</p>
-          <div className="text-[11px] font-bold text-gray-500 dark:text-zinc-400">예측 번호 상위 10개</div>
-          <div className="flex flex-wrap gap-1">
-            {p.top10.length === 0 ? <span className="text-[11px] text-gray-400">번호 부족</span> : p.top10.map((n) => <Ball key={n} n={n} hit={hitNums.includes(n)} />)}
-          </div>
-          <div className="text-[11px] font-bold text-gray-500 dark:text-zinc-400 mt-1">6개 조합 {p.combos.length}세트</div>
-          <div className="flex flex-col gap-1">
-            {p.combos.map((c, i) => (
-              <div key={i} className="flex items-center gap-1">
-                <span className="w-4 text-[11px] font-black text-gray-400">{i + 1}</span>
-                {c.numbers.map((n) => <Ball key={n} n={n} hit={hitNums.includes(n)} />)}
-                {hitNums.length > 0 && (
-                  <span className="ml-auto text-[11px] font-black text-emerald-600 dark:text-emerald-400">
-                    {c.numbers.filter((n) => hitNums.includes(n)).length}개
+  /* ───── 예측 번호 (고른 방식 1개) ───── */
+  const PredictionCard = (preds: typeof livePreds, hitNums: number[], legacy = false) => {
+    const m = METHODS.find((x) => x.key === mode);
+    if (!m) return null;
+    const p = preds.find((x) => x.method === m.key);
+    const links = m.key === 'D' && !legacy ? sameNumberLinks(result) : null;
+    const linkNums = new Map<number, number>(); // 연결 번호 → 복권 장수
+    links?.forEach(({ enclosures }) =>
+      new Set(enclosures.map((e) => e.walls[0].number)).forEach((n) => linkNums.set(n, (linkNums.get(n) || 0) + 1))
+    );
+    return (
+      <Card
+        title={
+          <span className="flex items-center gap-1">
+            {m.no}. {m.label}
+            {best === m.key && <Star size={13} className="text-amber-500 fill-amber-500" />}
+          </span>
+        }
+      >
+        <p className="text-[11px] text-gray-500 dark:text-zinc-400 -mt-1">{m.desc}</p>
+        {links && !snap && (
+          <p className="text-[11px] font-bold text-gray-700 dark:text-zinc-200 break-keep">
+            해당 복권 {links.length}장
+            {linkNums.size > 0 &&
+              ` · 연결 번호: ${Array.from(linkNums).sort((x, y) => y[1] - x[1] || x[0] - y[0]).map(([n, c]) => `${pad2(n)}번 ${c}장`).join(', ')}`}
+          </p>
+        )}
+        {!p ? (
+          <p className="text-[11.5px] text-gray-500 dark:text-zinc-400 break-keep">이 회차는 예전에 확정된 기록이라 이 방식의 기록이 없어요.</p>
+        ) : (
+          <>
+            <div className="text-[11px] font-bold text-gray-500 dark:text-zinc-400">
+              예측 번호 상위 10개{p.counts && ' (아래 숫자 = 나온 횟수)'}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {p.top10.length === 0 ? (
+                <span className="text-[11px] text-gray-400">번호 부족</span>
+              ) : (
+                p.top10.map((n) => (
+                  <span key={n} className="flex flex-col items-center gap-0.5">
+                    <Ball n={n} hit={hitNums.includes(n)} />
+                    {p.counts && <span className="text-[10px] font-bold text-gray-500 dark:text-zinc-400">×{p.counts[String(n)]}</span>}
                   </span>
-                )}
-              </div>
-            ))}
-          </div>
-        </Card>
-      );
-    });
+                ))
+              )}
+            </div>
+            <div className="text-[11px] font-bold text-gray-500 dark:text-zinc-400 mt-1">6개 조합 {p.combos.length}세트</div>
+            <div className="flex flex-col gap-1">
+              {p.combos.map((c, i) => (
+                <div key={i} className="flex items-center gap-1">
+                  <span className="w-4 text-[11px] font-black text-gray-400">{i + 1}</span>
+                  {c.numbers.map((n) => <Ball key={n} n={n} hit={hitNums.includes(n)} />)}
+                  {hitNums.length > 0 && (
+                    <span className="ml-auto text-[11px] font-black text-emerald-600 dark:text-emerald-400">
+                      {c.numbers.filter((n) => hitNums.includes(n)).length}개
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Card>
+    );
+  };
 
   /* ───── 불러오는 중 ───── */
   if (!snap && !draws && !loadError) {
@@ -285,10 +315,11 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
           🔮 {round}회 예측 · 복권 <span className="text-orange-500">{roundTickets.length}장</span> 반영
           {lastUpdate > 0 && <> · 마지막 갱신 {hhmm(lastUpdate)}</>}
           <br />
-          <span className="font-medium text-gray-600 dark:text-zinc-300">복권을 등록할 때마다 자동으로 다시 계산돼요. 추첨이 끝나면 당첨 대입 분석으로 바뀌어요.</span>
+          <span className="font-medium text-gray-600 dark:text-zinc-300">
+            {mode === 'report' ? '당첨 대입 분석은 추첨이 끝나면 여기에 나와요.' : '복권을 등록할 때마다 자동으로 다시 계산돼요. 추첨이 끝나면 맞은 번호가 표시돼요.'}
+          </span>
         </SummaryBox>
-        {PredictionCards(livePreds, [])}
-        {ReportTable}
+        {mode === 'report' ? ReportTable : PredictionCard(livePreds, [])}
       </div>
     );
   }
@@ -302,8 +333,8 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
         chk: ws.check,
         rank4: (n: number) => ws.rank4[String(n)],
         rank6: (n: number) => ws.rank6[String(n)],
-        preds: upgradeLegacy(ws.preds),
-        scores: upgradeLegacy(ws.scores),
+        preds: visibleRecords(ws.preds),
+        scores: visibleRecords(ws.scores),
         legacy: isLegacy(ws.scores),
         byWall: WALL_OPTIONS.map((mw) => ({ mw, c: snap.byWall[mw].check })),
       };
@@ -345,6 +376,10 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
         </div>
       </SummaryBox>
 
+      {mode !== 'report' ? (
+        PredictionCard(shown.preds, W, shown.legacy)
+      ) : (
+        <>
       {/* 1단계 */}
       <Card title="1단계: 당첨 번호는 벽이었나, 갇혔나?">
         <table className="w-full text-[11.5px] text-center">
@@ -447,19 +482,23 @@ export default function Step7View({ round, tickets, roundTickets, result, minLen
 
       {/* 이 회차 예측 결과 */}
       <Card title="이 회차 예측은 몇 개 맞았나?">
-        <div className="grid grid-cols-4 gap-1.5 text-center">
-          {myScores.map((s) => (
-            <div key={s.method} className="rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 py-1.5">
-              <div className="text-[11px] font-black text-gray-500 dark:text-zinc-400">{s.method}</div>
-              <div className="text-[12px] font-black text-gray-900 dark:text-zinc-100">상위10 {s.top10Hit}개</div>
-              <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">조합 최고 {s.bestCombo}개</div>
-            </div>
-          ))}
+        <div className="grid grid-cols-5 gap-1 text-center">
+          {METHODS.map((m) => {
+            const s = myScores.find((x) => x.method === m.key);
+            return (
+              <div key={m.key} className="rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 py-1.5">
+                <div className="text-[11px] font-black text-gray-500 dark:text-zinc-400">{m.no}번</div>
+                <div className="text-[11px] font-black text-gray-900 dark:text-zinc-100">상위 {s ? s.top10Hit : '–'}</div>
+                <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">조합 {s ? s.bestCombo : '–'}</div>
+              </div>
+            );
+          })}
         </div>
       </Card>
-      {PredictionCards(shown.preds, W, shown.legacy)}
 
       {ReportTable}
+        </>
+      )}
     </div>
   );
 }
